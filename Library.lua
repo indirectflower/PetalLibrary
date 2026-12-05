@@ -988,10 +988,17 @@ local function addSlot(item, frame, width, height, gap)
     return slot
 end
 
+local function cleanKey(key)
+    if key == nil or key == false or key == Enum.KeyCode.Unknown or key == Enum.UserInputType.None then
+        return nil
+    end
+    return key
+end
+
 local function makeKeybind(section, item, o)
     local window = section.Window
     local kb = {
-        Key = o.Key, Mode = o.Mode or "Toggle", Listening = false,
+        Key = cleanKey(o.Key), Mode = o.Mode or "Toggle", Listening = false,
         OnPress = o.OnPress, OnRelease = o.OnRelease, Name = o.Name,
     }
     local chip, lbl = makeChip(item.Frame, keyName(kb.Key))
@@ -1007,7 +1014,7 @@ local function makeKeybind(section, item, o)
         if kb.OnKeyChanged then kb.OnKeyChanged() end
     end
     function kb:Set(key)
-        kb.Key = key
+        kb.Key = cleanKey(key)
         kb.Refresh()
     end
 
@@ -2907,9 +2914,12 @@ function Window:_deserialize(json)
                 elseif obj.Chip then
                     obj.Mode = value.Mode or obj.Mode
                     local key
-                    if value.Key then
-                        key = string.find(value.Key, "MouseButton", 1, true)
-                            and Enum.UserInputType[value.Key] or Enum.KeyCode[value.Key]
+                    if type(value.Key) == "string" and value.Key ~= "None" then
+                        local okk, found = pcall(function()
+                            return string.find(value.Key, "MouseButton", 1, true)
+                                and Enum.UserInputType[value.Key] or Enum.KeyCode[value.Key]
+                        end)
+                        if okk then key = found end
                     end
                     obj:Set(key)
                 elseif obj.Type == "KeyPicker" then
@@ -3532,7 +3542,7 @@ function Library.new(opts)
                 if isKey and input.KeyCode == Enum.KeyCode.Escape then
                     listening.Key = nil
                 else
-                    listening.Key = isKey and input.KeyCode or input.UserInputType
+                    listening.Key = cleanKey(isKey and input.KeyCode or input.UserInputType)
                 end
                 listening.Refresh()
             elseif isPress(input) then
@@ -3545,10 +3555,11 @@ function Library.new(opts)
 
         if processed then return end
 
-        if input.KeyCode == window.MenuKey then window:Toggle() end
+        if window.MenuKey and window.MenuKey ~= Enum.KeyCode.Unknown and input.KeyCode == window.MenuKey then window:Toggle() end
 
         for _, kb in window.Binds do
-            if kb.Key and (kb.Key == input.KeyCode or kb.Key == input.UserInputType) and kb.OnPress then
+            if kb.Key and kb.Key ~= Enum.KeyCode.Unknown and kb.Key ~= Enum.UserInputType.None
+                and (kb.Key == input.KeyCode or kb.Key == input.UserInputType) and kb.OnPress then
                 kb.OnPress()
             end
         end
@@ -3556,7 +3567,8 @@ function Library.new(opts)
 
     table.insert(window.Connections, UserInputService.InputEnded:Connect(function(input)
         for _, kb in window.Binds do
-            if kb.Key and (kb.Key == input.KeyCode or kb.Key == input.UserInputType) and kb.OnRelease then
+            if kb.Key and kb.Key ~= Enum.KeyCode.Unknown and kb.Key ~= Enum.UserInputType.None
+                and (kb.Key == input.KeyCode or kb.Key == input.UserInputType) and kb.OnRelease then
                 kb.OnRelease()
             end
         end
