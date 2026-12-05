@@ -3322,9 +3322,9 @@ function Library.new(opts)
 
     local sidebar = create("Frame", { Size = new2(0, metrics.SidebarW, 1, 0) }, root)
     window.Sidebar = sidebar
-    makeIcon(sidebar, "logo", 26, "Accent", "Background", { Position = fromOffset(metrics.Pad * 2 - 2, 12) })
+    makeIcon(sidebar, "logo", 32, "Accent", "Background", { Position = fromOffset(metrics.Pad * 2 - 4, 9) })
     label(sidebar, {
-        Text = window.Title, TextSize = 17, Weight = Enum.FontWeight.Bold, X = 53, Y = 11, RowH = 28, W = 85,
+        Text = window.Title, TextSize = 17, Weight = Enum.FontWeight.Bold, X = 58, Y = 11, RowH = 28, W = 82,
     })
 
     window.Indicator = create("Frame", {
