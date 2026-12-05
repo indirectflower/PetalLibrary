@@ -1994,9 +1994,13 @@ function Window:SelectTab(tab, instant)
     end
 end
 
+local function hotkeyText(kb)
+    return kb.Text or ((kb.Name or "Key") .. " - " .. keyName(kb.Key))
+end
+
 function Window:SetHotkeyActive(kb, active)
     local entry = self.HotkeyEntries[kb]
-    local want = active and kb.Key ~= nil
+    local want = active and (kb.Key ~= nil or kb.Text ~= nil)
     local create_ = want and not entry
 
     if create_ then
@@ -2015,12 +2019,12 @@ function Window:SetHotkeyActive(kb, active)
         lbl:GetPropertyChangedSignal("TextBounds"):Connect(function()
             frame.Size = fromOffset(math.ceil(lbl.TextBounds.X) + metrics.Pad * 2, 24)
         end)
-        setText(lbl, (kb.Name or "Key") .. " - " .. keyName(kb.Key))
+        setText(lbl, hotkeyText(kb))
         frame.Size = fromOffset(math.ceil(lbl.TextBounds.X) + metrics.Pad * 2, 24)
         frame.Position = fromOffset(-14, 33 * #self.HotkeyOrder + 1)
         entry.Fader:Show()
     elseif entry and want then
-        setText(entry.Label, (kb.Name or "Key") .. " - " .. keyName(kb.Key))
+        setText(entry.Label, hotkeyText(kb))
         return
     elseif entry then
         self.HotkeyEntries[kb] = nil
@@ -2034,6 +2038,79 @@ function Window:SetHotkeyActive(kb, active)
     for i, k in self.HotkeyOrder do
         animate(self.HotkeyEntries[k].Frame, "Position", fromOffset(1, 33 * i + 1), "Settle")
     end
+end
+
+-- free-text row in the hotkey list: text = nil removes it
+function Window:SetHotkeyRow(id, text)
+    self.HotkeyRows = self.HotkeyRows or {}
+    local row = self.HotkeyRows[id]
+    if not row then
+        if text == nil then return end
+        row = {}
+        self.HotkeyRows[id] = row
+    end
+    row.Text = text
+    self:SetHotkeyActive(row, text ~= nil)
+    if text == nil then self.HotkeyRows[id] = nil end
+end
+
+function Window:SetHotkeysVisible(v)
+    self.ShowHotkeys = (v == true)
+    if self.Hotkeys then self.Hotkeys.Visible = self.ShowHotkeys end
+end
+
+-- spectator list: same look as the hotkey list, lives in the same ScreenGui
+function Window:SetSpectators(names)
+    local entries, order = self.SpectatorEntries, self.SpectatorOrder
+    local want = {}
+    for _, n in names do want[n] = true end
+    local changed = false
+
+    for _, n in table.clone(order) do
+        if not want[n] then
+            local entry = entries[n]
+            entries[n] = nil
+            table.remove(order, table.find(order, n))
+            animate(entry.Frame, "Position", fromOffset(-14, entry.Frame.Position.Y.Offset), "Smooth")
+            entry.Fader:Hide(function() entry.Frame:Destroy() end)
+            changed = true
+        end
+    end
+
+    for _, n in names do
+        if not entries[n] then
+            local frame = create("Frame", {
+                Bg = "Background", Size = fromOffset(40, 24), Radius = metrics.FloatRadius,
+                Border = "Outline", Visible = false,
+            }, self.Spectators)
+            create("Frame", {
+                Bg = "Accent", Position = fromOffset(1, 5), Size = fromOffset(2, 14), Radius = metrics.SmallRadius,
+            }, frame)
+            local lbl = label(frame, { TextSize = 12, X = metrics.Pad, RowH = 24, Weight = Enum.FontWeight.SemiBold })
+            local entry = { Frame = frame, Label = lbl, Fader = newFader(frame) }
+            entries[n] = entry
+            table.insert(order, n)
+            lbl:GetPropertyChangedSignal("TextBounds"):Connect(function()
+                frame.Size = fromOffset(math.ceil(lbl.TextBounds.X) + metrics.Pad * 2, 24)
+            end)
+            setText(lbl, n)
+            frame.Size = fromOffset(math.ceil(lbl.TextBounds.X) + metrics.Pad * 2, 24)
+            frame.Position = fromOffset(-14, 33 * #order + 1)
+            entry.Fader:Show()
+            changed = true
+        end
+    end
+
+    if changed then
+        for i, n in order do
+            animate(entries[n].Frame, "Position", fromOffset(1, 33 * i + 1), "Settle")
+        end
+    end
+end
+
+function Window:SetSpectatorsVisible(v)
+    self.ShowSpectators = (v == true)
+    if self.Spectators then self.Spectators.Visible = self.ShowSpectators end
 end
 
 function Window:Notify(o)
@@ -2789,40 +2866,60 @@ local function configPath(name) return "Petal/" .. name .. ".json" end
 function Window:_serialize()
     local out = {}
     for flag, obj in self.Flags do
-        local value = obj.Value
-        if obj.Swatch then
-            value = { Color = obj.Value:ToHex(), Alpha = obj.Alpha }
-        elseif obj.Chip then
-            value = { Key = obj.Key and obj.Key.Name or false, Mode = obj.Mode }
-        elseif obj.Multi then
-            local list = {}
-            for k, v in obj.Value do
-                if v then table.insert(list, k) end
+        local ok, value = pcall(function()
+            local v = obj.Value
+            if obj.Swatch then
+                return { Color = v:ToHex(), Alpha = obj.Alpha }
+            elseif obj.Chip then
+                return { Key = obj.Key and obj.Key.Name or false, Mode = obj.Mode }
+            elseif obj.Type == "KeyPicker" then
+                -- compatibility-layer keypicker (value is the key name)
+                return { Key = (v ~= nil and v ~= "None") and v or false, Mode = obj.Mode }
+            elseif obj.Type == "ColorPicker" or typeof(v) == "Color3" then
+                return { Color = v:ToHex(), Alpha = obj.Alpha or 0 }
+            elseif obj.Multi then
+                local list = {}
+                for k, val in v do
+                    if val then table.insert(list, k) end
+                end
+                return list
             end
-            value = list
+            return v
+        end)
+        -- one bad flag must never take the whole config down
+        if ok and value ~= nil and pcall(HttpService.JSONEncode, HttpService, value) then
+            out[flag] = value
         end
-        if value ~= nil then out[flag] = value end
     end
     return HttpService:JSONEncode(out)
 end
 
 function Window:_deserialize(json)
-    for flag, value in HttpService:JSONDecode(json) do
+    local data = json
+    if type(json) == "string" then data = HttpService:JSONDecode(json) end
+    for flag, value in data do
         local obj = self.Flags[flag]
-        if obj then
-            if obj.Swatch then
-                obj:Set(Color3.fromHex(value.Color), value.Alpha)
-            elseif obj.Chip then
-                obj.Mode = value.Mode or obj.Mode
-                local key
-                if value.Key then
-                    key = string.find(value.Key, "MouseButton", 1, true)
-                        and Enum.UserInputType[value.Key] or Enum.KeyCode[value.Key]
+        if obj and type(value) ~= "nil" then
+            pcall(function()
+                if obj.Swatch or obj.Type == "ColorPicker" then
+                    local col = Color3.fromHex(value.Color or value.Value)
+                    if obj.Swatch then obj:Set(col, value.Alpha) else obj:SetValue(col, value.Alpha) end
+                elseif obj.Chip then
+                    obj.Mode = value.Mode or obj.Mode
+                    local key
+                    if value.Key then
+                        key = string.find(value.Key, "MouseButton", 1, true)
+                            and Enum.UserInputType[value.Key] or Enum.KeyCode[value.Key]
+                    end
+                    obj:Set(key)
+                elseif obj.Type == "KeyPicker" then
+                    obj:SetValue({ value.Key or value.Value or "None", value.Mode or obj.Mode })
+                elseif obj.Set then
+                    obj:Set(value)
+                elseif obj.SetValue then
+                    obj:SetValue(value)
                 end
-                obj:Set(key)
-            else
-                obj:Set(value)
-            end
+            end)
         end
     end
 end
@@ -3218,6 +3315,21 @@ function Window:_buildHotkeys()
     self:_makeDraggable(header, holder)
 end
 
+function Window:_buildSpectators()
+    local holder = create("Frame", { Size = fromOffset(200, 300) }, self.Screen)
+    local header = create("Frame", {
+        Bg = "Background", Position = fromOffset(1, 1), Size = fromOffset(88, 25),
+        Radius = metrics.FloatRadius, Border = "Outline", Active = true,
+    }, holder)
+    makeIcon(header, "user", 14, "Accent", "Background", { Position = fromOffset(9, 5) })
+    local lbl = label(header, { Text = "Spectators", TextSize = 12, Weight = Enum.FontWeight.SemiBold, X = 31, RowH = 25 })
+    local function fit() header.Size = fromOffset(math.ceil(lbl.TextBounds.X) + 41, 25) end
+    lbl:GetPropertyChangedSignal("TextBounds"):Connect(fit)
+    fit()
+    self.Spectators = holder
+    self:_makeDraggable(header, holder)
+end
+
 function Window:_placeOverlays()
     local screenSize = self.Screen.AbsoluteSize
     if screenSize.X <= 0 then return end
@@ -3230,6 +3342,9 @@ function Window:_placeOverlays()
     end
     if self.Hotkeys and not self.Moved[self.Hotkeys] then
         self.Hotkeys.Position = fromOffset(14, floor2((screenSize.Y - 300) / 2))
+    end
+    if self.Spectators and not self.Moved[self.Spectators] then
+        self.Spectators.Position = fromOffset(14, 14)
     end
 end
 
@@ -3281,6 +3396,7 @@ function Library.new(opts)
         ResizeJobs = {}, ResizeHandles = {}, Title = opts.Title or "Petal",
         Tabs = {}, Sections = {}, Columns = {}, Index = {}, Binds = {}, Colors = {}, Flags = {},
         ThemeRows = {}, HotkeyEntries = {}, HotkeyOrder = {}, NotifyStack = {},
+        SpectatorEntries = {}, SpectatorOrder = {},
         Connections = {}, Jobs = {}, Moved = {}, PendingThemeKeys = {}, FlagOwners = {},
         ThemeClock = 0, SidebarY = metrics.FirstCategory, SidebarHasTabs = false,
         SidebarAfterCategory = false, Visible = true,
@@ -3293,6 +3409,7 @@ function Library.new(opts)
     window.SilentLoad = (opts.SilentLoad == true) or (readSettings().SilentLoad == true)
     window.ShowWatermark = (opts.Watermark == true)
     window.ShowHotkeys = (opts.HotkeyList == true)
+    window.ShowSpectators = (opts.Spectators == true)
 
     startLoop()
     activeWindow = window
@@ -3370,6 +3487,7 @@ function Library.new(opts)
 
     window:_buildWatermark(opts)
     window:_buildHotkeys()
+    window:_buildSpectators()
     window:_buildKeybindMenu()
     window:_buildPicker()
     window:_buildSearch()
@@ -3512,12 +3630,14 @@ function Library.new(opts)
     window.Visible = false
     window.Watermark.Visible = false
     window.Hotkeys.Visible = false
+    window.Spectators.Visible = false
 
     task.defer(function()
         if window.Screen.Parent == nil then return end
         if not window.SilentLoad then window:SetVisible(true) end
         window.Watermark.Visible = (window.ShowWatermark == true)
         window.Hotkeys.Visible = (window.ShowHotkeys == true)
+        window.Spectators.Visible = (window.ShowSpectators == true)
     end)
 
     return window
