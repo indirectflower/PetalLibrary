@@ -907,11 +907,13 @@ end
 function Column:Layout(animated)
     local total = 0
     for _, s in self.Sections do
-        s.Y = total
-        if not s.Dragging and not s.Dropping then
-            setOrAnimate(s.Root, "Position", fromOffset(0, total), animated, "Settle")
+        if s.Visible ~= false then
+            s.Y = total
+            if not s.Dragging and not s.Dropping then
+                setOrAnimate(s.Root, "Position", fromOffset(0, total), animated, "Settle")
+            end
+            total = total + (s.TotalH + metrics.SectionGap)
         end
-        total = total + (s.TotalH + metrics.SectionGap)
     end
     self.ContentH = math.max(0, total - metrics.SectionGap)
     self.Scroll.CanvasSize = fromOffset(0, self.ContentH)
@@ -929,6 +931,12 @@ function Column:ScrollTo(target)
 end
 
 ------------------------------------------------------------------ Section
+function Section:SetVisible(visible)
+    self.Visible = (visible == true)
+    if self.Root then self.Root.Visible = self.Visible end
+    if self.Column then self.Column:Layout(false) end
+end
+
 function Section:Layout(animated)
     local y = metrics.Pad
     local any = false
@@ -1620,14 +1628,15 @@ function Section:Textbox(o)
     local item = self:_item(metrics.InputH, "Textbox", o.Name or o.Placeholder)
     local box = create("Frame", {
         Bg = "Element", Position = fromOffset(1, 1), Size = new2(1, -2, 0, metrics.InputH - 2),
-        Radius = metrics.Radius, Border = "Outline",
+        Radius = metrics.Radius, Border = "Outline", ClipsDescendants = true,
     }, item.Frame)
     makeGradient(box)
     local input = create("TextBox", {
         Fg = "Text", PlaceholderText = o.Placeholder or o.Name or "", Text = o.Default or "",
         TextSize = 13, Position = fromOffset(7, textOffset(metrics.InputH - 2, 13)),
-        Size = new2(1, -14, 0, 18), ClearTextOnFocus = false,
+        Size = new2(1, -14, 0, 18), ClearTextOnFocus = false, ClipsDescendants = true,
     }, box)
+    pcall(function() input.TextTruncate = Enum.TextTruncate.AtEnd end)
     bind(input, "PlaceholderColor3", "InactiveText")
 
     local t = { Item = item, Instance = input, Value = input.Text, Callback = o.Callback }
@@ -3052,12 +3061,12 @@ function Window:BuildSettings(tab)
         if not ui.menuKey.Listening then scheduleSave() end
     end
     ui.watermark = menu:Toggle({
-        Name = "Watermark", Default = true, NoSave = true,
-        Callback = function(v) self.Watermark.Visible = v; scheduleSave() end,
+        Name = "Watermark", Default = (self.ShowWatermark == true), NoSave = true,
+        Callback = function(v) self.ShowWatermark = (v == true); self.Watermark.Visible = self.ShowWatermark; scheduleSave() end,
     })
     ui.hotkeys = menu:Toggle({
-        Name = "Hotkey List", Default = true, NoSave = true,
-        Callback = function(v) self.Hotkeys.Visible = v; scheduleSave() end,
+        Name = "Hotkey List", Default = (self.ShowHotkeys == true), NoSave = true,
+        Callback = function(v) self.ShowHotkeys = (v == true); self.Hotkeys.Visible = self.ShowHotkeys; scheduleSave() end,
     })
     ui.font = menu:Dropdown({
         Name = "Font", Options = fontOptions, Default = "Inter", NoSave = true,
@@ -3246,6 +3255,9 @@ local Library = {
     ThemeOrder = themeOrder,
     Metrics = metrics,
     Fonts = fonts,
+    makeKeybind = makeKeybind,
+    makeColorSwatch = makeColorSwatch,
+    copy = copy,
 }
 
 function Library.new(opts)
@@ -3278,7 +3290,9 @@ function Library.new(opts)
     }, Window)
 
     -- saved "Silent Load (start hidden)" preference, so the window never flashes open
-    window.SilentLoad = readSettings().SilentLoad == true
+    window.SilentLoad = (opts.SilentLoad == true) or (readSettings().SilentLoad == true)
+    window.ShowWatermark = (opts.Watermark == true)
+    window.ShowHotkeys = (opts.HotkeyList == true)
 
     startLoop()
     activeWindow = window
@@ -3308,9 +3322,9 @@ function Library.new(opts)
 
     local sidebar = create("Frame", { Size = new2(0, metrics.SidebarW, 1, 0) }, root)
     window.Sidebar = sidebar
-    makeIcon(sidebar, "logo", 20, "Accent", "Background", { Position = fromOffset(metrics.Pad * 2, 15) })
+    makeIcon(sidebar, "logo", 26, "Accent", "Background", { Position = fromOffset(metrics.Pad * 2 - 2, 12) })
     label(sidebar, {
-        Text = window.Title, TextSize = 16, Weight = Enum.FontWeight.Bold, X = 51, Y = 11, RowH = 28, W = 85,
+        Text = window.Title, TextSize = 17, Weight = Enum.FontWeight.Bold, X = 53, Y = 11, RowH = 28, W = 85,
     })
 
     window.Indicator = create("Frame", {
@@ -3502,8 +3516,8 @@ function Library.new(opts)
     task.defer(function()
         if window.Screen.Parent == nil then return end
         if not window.SilentLoad then window:SetVisible(true) end
-        window.Watermark.Visible = true
-        window.Hotkeys.Visible = true
+        window.Watermark.Visible = (window.ShowWatermark == true)
+        window.Hotkeys.Visible = (window.ShowHotkeys == true)
     end)
 
     return window
